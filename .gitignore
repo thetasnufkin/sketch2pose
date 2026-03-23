@@ -1,0 +1,8 @@
+venv/
+__pycache__/
+*.tar
+*.tar.gz
+outputs/
+results/
+results_old/
+output_test/
