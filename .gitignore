@@ -6,3 +6,9 @@ outputs/
 results/
 results_old/
 output_test/
+assets/
+data/
+models/
+code/
+test_images/
+*.zip
