@@ -12,3 +12,9 @@ models/
 code/
 test_images/
 *.zip
+assets/
+data/
+models/
+code/
+test_images/
+*.zip
