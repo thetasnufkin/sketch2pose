@@ -242,6 +242,17 @@ def parse_args():
         default=0.0,
         help="Viewpoint azimuth in degrees (0=front, positive=right)",
     )
+    parser.add_argument(
+        "--use-camera-distance",
+        action="store_true",
+        help="Enable perspective projection with optimizable camera distance",
+    )
+    parser.add_argument(
+        "--init-camera-distance",
+        type=float,
+        default=5.0,
+        help="Initial camera distance for perspective projection (default: 5.0)",
+    )
 
     parser.add_argument(
         "--use-perspective",
@@ -1845,7 +1856,10 @@ def main():
     if args.use_perspective:
         # まず固定値で効果を確認（最適化しない）
         loss_parallel.focal_length = torch.tensor(args.init_focal_length, dtype=torch.float32, device=device)
-
+    if args.use_camera_distance:
+        loss_parallel.camera_distance = nn.Parameter(
+            torch.tensor(args.init_camera_distance, dtype=torch.float32, device=device)
+        )
     c_mse = args.c_mse
     c_new_mse = args.c_par
     c_beta = 1e-3
@@ -1876,7 +1890,7 @@ def main():
         (
             img_original,
             predicted_keypoints_2d,
-            _,
+            confidence,
             _,
         ) = pose_estimation.infer_single_image(
             model_pose,
@@ -1884,6 +1898,7 @@ def main():
             input_img_size=pose_estimation.IMG_SIZE,
             return_kps=True,
         )
+        loss_parallel.confidence = torch.from_numpy(confidence.squeeze()).float().to(device)
 
         save_path = root_path / img_name
         save_path.mkdir(exist_ok=True, parents=True)
@@ -1949,7 +1964,8 @@ def main():
             optimizer.add_param_group({"params": [loss_parallel.azimuth], "lr": 1e-3})
         if isinstance(getattr(loss_parallel, 'focal_length', None), nn.Parameter):
             optimizer.add_param_group({"params": [loss_parallel.focal_length], "lr": 1e-2})
-
+        if isinstance(getattr(loss_parallel, 'camera_distance', None), nn.Parameter):
+            optimizer.add_param_group({"params": [loss_parallel.camera_distance], "lr": 1e-2})
         vertices, keypoints_3d_pred, contact = eft_step(
             model_hmr,
             smpl,

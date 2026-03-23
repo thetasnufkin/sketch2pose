@@ -45,6 +45,8 @@ class Parallel(nn.Module):
         
         # 信頼度スコア（HRNetから取得）。Noneなら全関節を等しい重みで扱う
         self.confidence = None
+        # カメラ距離（Noneなら正射影）
+        self.camera_distance = None
 
     def get_R(self):
         """現在のangle(elevation)とazimuthから合成回転行列を返す。
@@ -76,20 +78,28 @@ class Parallel(nn.Module):
         else:
             rotated = y_pred3d
 
-        if self.focal_length is not None:
-            # 透視投影補正
-            # rotatedはピクセル座標系なので、奥行きを正規化してから適用
-            # 奥行き成分の平均を0にして、相対的な前後関係のみで補正
+        if self.camera_distance is not None:
+            # 透視投影: カメラ距離に基づくスケーリング
+            depth = rotated[:, 2]  # Z軸が奥行き
+            depth_normalized = depth - depth.mean()  # 正規化
+            d = torch.abs(self.camera_distance) + 1.0  # 距離（正の値を保証）
+            # 透視投影スケール: 近いほど大きく、遠いほど小さく
+            perspective_scale = d / (d + depth_normalized)
+            y_pred_base = rotated[:, [0, 1]]  # X, Yを2D座標に
+            center = y_pred_base.mean(dim=0, keepdim=True)
+            y_pred = center + (y_pred_base - center) * perspective_scale.unsqueeze(1)
+        elif self.focal_length is not None:
+            # 既存の focal_length 実装（後方互換性）
             depth = rotated[:, 1]
-            depth_centered = depth - depth.mean()  # 平均からの相対奥行き
+            depth_centered = depth - depth.mean()
             f = torch.abs(self.focal_length) + 1.0
             depth_scale = f / (f + depth_centered)
-            y_pred_base = rotated[:, [0, 2]]  # まず正射影と同じ2D座標
-            # 各関節の2D座標を重心からの相対位置でスケール
+            y_pred_base = rotated[:, [0, 2]]
             center = y_pred_base.mean(dim=0, keepdim=True)
             y_pred = center + (y_pred_base - center) * depth_scale.unsqueeze(1)
         else:
             y_pred = rotated[:, :2]
+
         rleg, lleg = spine_j
 
         Lcon2d = Lcount = 0
@@ -124,8 +134,14 @@ class Parallel(nn.Module):
             src, dst = bone
             
             # 信頼度による重み付け（両端の関節の積）
+            # 閾値以下の信頼度を持つ関節はlossから除外
             if self.confidence is not None:
-                weight = (self.confidence[src] * self.confidence[dst]).item()
+                conf_src = self.confidence[src].item()
+                conf_dst = self.confidence[dst].item()
+                if conf_src < 0.3 or conf_dst < 0.3:
+                    weight = 0.0  # 完全除外
+                else:
+                    weight = conf_src * conf_dst
             else:
                 weight = 1.0
 
@@ -207,7 +223,9 @@ class Parallel(nn.Module):
 
         if Lcount > 0:
             Lstraight3d = Lstraight3d / Lcount
-
+        # camera_distanceのログ出力
+        if writer is not None and self.camera_distance is not None:
+            writer.add_scalar("viewpoint/camera_distance", self.camera_distance.item(), global_step=global_step)
         return Ltan, Lcos, Lpar, Lspine, Lgr, Lstraight3d, Lcon2d
 
 
