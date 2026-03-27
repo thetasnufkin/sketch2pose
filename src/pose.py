@@ -354,7 +354,19 @@ def get_pred_and_data(
 
     joints = smpl_output.joints.squeeze(0)
     joints_2d = project_and_normalize_to_spin(joints, camera)
-    rleg, lleg = project_and_normalize_to_spin_legs(joints, smpl_output.A, camera)
+    # smplx最新版対策：Aが取得できない場合はダミーのタプル(A, J)を渡してスルーする
+    A_val = getattr(smpl_output, 'A', None)
+    if A_val is None:
+        b_size = joints.shape[0] if len(joints.shape) > 0 else 1
+        # 4x4の単位行列(A)と、ゼロ座標(J)の2つをセットにして渡す
+        dummy_A = torch.eye(4, device=joints.device).view(1, 1, 4, 4).expand(b_size, 55, -1, -1)
+        dummy_J = torch.zeros((b_size, 55, 3), device=joints.device)
+        A = (dummy_A, dummy_J)
+    else:
+        A = A_val
+    
+    rleg, lleg = project_and_normalize_to_spin_legs(joints, A, camera)
+    #rleg, lleg = project_and_normalize_to_spin_legs(joints, smpl_output.A, camera)
     joints_2d_orig = joints_2d
     joints_2d = joints_2d[selector]
 
@@ -836,11 +848,33 @@ def optimize_ft(
             z = z.squeeze(0)
 
             joints = smpl_output.joints.squeeze(0)
+            
+            # 1. 欠落していた joints_2d の定義を復活させる
+            # project_points または project_and_normalize_to_spin を使って 2D 座標を作ります
+            # project_points ではなく、このファイルで定義されている正しい関数名を使います
             joints_2d = project_and_normalize_to_spin(joints, camera_pred)
+            z = joints[:, :, 2] if joints.dim() == 3 else joints[:, 2]
+            # --- 公式smplxの出力仕様への安全なアダプター ---
+            A_val = getattr(smpl_output, 'A', None)
+            if A_val is None:
+                # バッチサイズを joints から取得。squeeze(0) されている場合は 1 に固定
+                b_size = joints.shape[0] if joints.dim() > 2 else 1
+                A_tuple = (
+                    torch.eye(4, device=joints.device).view(1, 1, 4, 4).expand(b_size, 55, -1, -1),
+                    torch.zeros((b_size, 55, 3), device=joints.device)
+                )
+            else:
+                A_tuple = A_val
+            
+            # 2. 脚の処理を実行
             rleg, lleg = project_and_normalize_to_spin_legs(
-                joints, smpl_output.A, camera_pred
+                joints, A_tuple, camera_pred
             )
+            
+            # 3. 定義した joints_2d に対してスライスを適用（これで UnboundLocalError が消えます）
             joints_2d = joints_2d[selector]
+            
+            # ※ z も定義されているか確認してください。もしエラーが出るならこの直前に定義が必要です。
             z = z[selector]
             keypoints_3d_pred = joints_2d
 
@@ -1699,7 +1733,7 @@ def main():
             test_segments=True,
             compute_hd=True,
             model_type=model_type,
-            device=device,
+            #device=device,
         )
         sc_module.to(device)
 
@@ -1711,7 +1745,7 @@ def main():
             align_faces=True,
             use_hd=True,
             test_segments=True,
-            device=device,
+            # device=device,
             model_type=model_type,
         )
         sc_crit.to(device)

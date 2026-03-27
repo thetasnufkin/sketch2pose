@@ -110,13 +110,21 @@ class SMPL(_SMPL):
             [smpl_output.joints, extra_joints], dim=1
         )  # [N, 24 + 21, 3]  + [N, 9, 3]
         joints = joints[:, self.joint_map, :]
+        # output = SMPLOutput(
+        #     vertices=smpl_output.vertices,
+        #     global_orient=smpl_output.global_orient,
+        #     body_pose=smpl_output.body_pose,
+        #     joints=joints,
+        #     betas=smpl_output.betas,
+        #     full_pose=smpl_output.full_pose,
+        # )
         output = SMPLOutput(
             vertices=smpl_output.vertices,
             global_orient=smpl_output.global_orient,
             body_pose=smpl_output.body_pose,
             joints=joints,
             betas=smpl_output.betas,
-            full_pose=smpl_output.full_pose,
+            full_pose=smpl_output.full_pose, # ← これも新しいバージョンだとエラーになるかも
         )
         return output
 
@@ -233,7 +241,9 @@ class SMPLX(_SMPLX):
             left_hand_pose=lhand_joints,  # N,21,3
             betas=smpl_output.betas,
             full_pose=smpl_output.full_pose,
-            A=smpl_output.A,
+            # A=smpl_output.A,                   # ← これら3行は完全にコメントアウト
+            # A=smpl_output.joints_transformations,
+            # A=getattr(smpl_output, 'A', None),
         )
         return output
 

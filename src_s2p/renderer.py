@@ -96,6 +96,8 @@ def overlay_mesh(
     contactlist=None,
     color=False,
     scale=1,
+    use_perspective=False,
+    perspective_camera_distance=None,
 ):
 
     material = pyrender.MetallicRoughnessMaterial(
@@ -147,16 +149,33 @@ def overlay_mesh(
         )
     scene.add(mesh, "mesh")
 
-    # create and add camera
+   # create and add camera
     camera_pose = np.eye(4)
     camera_pose[1, :] = -camera_pose[1, :]
     camera_pose[2, :] = -camera_pose[2, :]
-    pyrencamera = pyrender.camera.OrthographicCamera(
-        camera_transl[2],
-        camera_transl[2],
-        znear=1e-6,
-        zfar=1000000,
-    )
+    
+    if use_perspective and perspective_camera_distance is not None:
+        # 焦点距離と距離のバランス
+        persp_focal = 500  # 中間値
+        pyrencamera = pyrender.camera.IntrinsicsCamera(
+            fx=persp_focal,
+            fy=persp_focal,
+            cx=W / 2,
+            cy=H / 2,
+            znear=0.01,
+            zfar=1000,
+        )
+        mesh_z = 50
+        # カメラをメッシュにもっと近づける
+        camera_z = mesh_z - (perspective_camera_distance + 0.1) * 2
+        camera_pose[2, 3] = camera_z
+    else:
+        pyrencamera = pyrender.camera.OrthographicCamera(
+            camera_transl[2],
+            camera_transl[2],
+            znear=1e-6,
+            zfar=1000000,
+        )
     scene.add(pyrencamera, pose=camera_pose)
 
     # create and add light

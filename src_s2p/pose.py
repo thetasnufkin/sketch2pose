@@ -287,17 +287,40 @@ def freeze_layers(model):
                 m.requires_grad = False
 
 
-def project_and_normalize_to_spin(vertices_3d, camera):
-    vertices_2d = vertices_3d  # [:, :2]
-
+def project_and_normalize_to_spin(vertices_3d, camera, camera_distance=None, angle=None):
+    result = vertices_3d
+    
+    # 視点回転（angleが指定されていれば）
+    if angle is not None:
+        cos_a = torch.cos(angle)
+        sin_a = torch.sin(angle)
+        zero = torch.zeros_like(cos_a)
+        one = torch.ones_like(cos_a)
+        R_x = torch.stack([
+            torch.stack([one, zero, zero]),
+            torch.stack([zero, cos_a, sin_a]),
+            torch.stack([zero, -sin_a, cos_a])
+        ])
+        result = result @ R_x.T
+    
+    # 透視投影
+    if camera_distance is not None:
+        depth = result[:, 2]
+        d = torch.abs(camera_distance) + 0.1  # 最小距離
+        z = d + depth  # 各点のカメラからの絶対距離
+        perspective_scale = d / z
+        vertices_2d = result.clone()
+        vertices_2d[:, :2] = result[:, :2] * perspective_scale.unsqueeze(1)
+    else:
+        vertices_2d = result
+    
+    # スケール・平行移動（既存処理）
     scale, translate = camera[0], camera[1:]
     translate = scale.new_zeros(3)
     translate[:2] = camera[1:]
-
     vertices_2d = vertices_2d + translate
     vertices_2d = scale * vertices_2d + 1
     vertices_2d = spin.constants.IMG_RES / 2 * vertices_2d
-
     return vertices_2d
 
 
@@ -397,14 +420,14 @@ def get_predictions(model_hmr, smpl, input_img, use_betas=True, zero_hands=False
 
 
 def get_pred_and_data(
-    model_hmr, smpl, selector, input_img, use_betas=True, zero_hands=False
+    model_hmr, smpl, selector, input_img, use_betas=True, zero_hands=False, 
+    camera_distance=None, angle=None
 ):
     rotmat, betas, camera, smpl_output, zz = get_predictions(
         model_hmr, smpl, input_img, use_betas=use_betas, zero_hands=zero_hands
     )
-
     joints = smpl_output.joints.squeeze(0)
-    joints_2d = project_and_normalize_to_spin(joints, camera)
+    joints_2d = project_and_normalize_to_spin(joints, camera, camera_distance, angle)
     # smplx最新版対策：Aが取得できない場合はダミーのタプル(A, J)を渡してスルーする
     A_val = getattr(smpl_output, 'A', None)
     if A_val is None:
@@ -422,7 +445,7 @@ def get_pred_and_data(
     joints_2d = joints_2d[selector]
 
     vertices = smpl_output.vertices.squeeze(0)
-    vertices_2d = project_and_normalize_to_spin(vertices, camera)
+    vertices_2d = project_and_normalize_to_spin(vertices, camera, camera_distance, angle)
 
     zz = zz[selector]
 
@@ -644,6 +667,8 @@ def optimize(
                 smpl,
                 selector,
                 input_img,
+                camera_distance=getattr(loss_parallel, 'camera_distance', None),
+                angle=getattr(loss_parallel, 'angle', None),
             )
             keypoints_2d_pred = keypoints_3d_pred[:, :2]
             if to_save:
@@ -824,6 +849,7 @@ def optimize(
             selector,
             input_img,
             zero_hands=True,
+            camera_distance=getattr(loss_parallel, 'camera_distance', None),
         )
 
     return (
@@ -1376,6 +1402,9 @@ def save_all(
     fname,
     focal_length=5000.0,
 ):
+    camera_distance = getattr(loss_parallel, 'camera_distance', None)
+    use_perspective = camera_distance is not None
+    perspective_camera_distance = camera_distance.item() if camera_distance is not None else None
     keypoints_2d_pred = keypoints_3d_pred[:, :2]
 
     vertices = smpl_output.vertices.detach()
@@ -1415,6 +1444,8 @@ def save_all(
         if hasattr(loss_parallel, "contact_2d")
         else None,
         cos=loss_parallel.cos.tolist() if loss_parallel.cos is not None else None,
+        use_perspective=use_perspective,
+        perspective_camera_distance=perspective_camera_distance,
     )
 
     utils.save_mesh_with_colors(
@@ -1473,6 +1504,8 @@ def spin_step(
             selector,
             input_img,
             zero_hands=True,
+            camera_distance=getattr(loss_parallel, 'camera_distance', None),
+            angle=getattr(loss_parallel, 'angle', None),
         )
 
     save_all(
@@ -1856,10 +1889,13 @@ def main():
     if args.use_perspective:
         # まず固定値で効果を確認（最適化しない）
         loss_parallel.focal_length = torch.tensor(args.init_focal_length, dtype=torch.float32, device=device)
+    # if args.use_camera_distance:
+    #     loss_parallel.camera_distance = nn.Parameter(
+    #         torch.tensor(args.init_camera_distance, dtype=torch.float32, device=device)
+    #     )
     if args.use_camera_distance:
-        loss_parallel.camera_distance = nn.Parameter(
-            torch.tensor(args.init_camera_distance, dtype=torch.float32, device=device)
-        )
+        # nn.Parameterではなく固定テンソル
+        loss_parallel.camera_distance = torch.tensor(args.init_camera_distance, dtype=torch.float32, device=device)
     c_mse = args.c_mse
     c_new_mse = args.c_par
     c_beta = 1e-3

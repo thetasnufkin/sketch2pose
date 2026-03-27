@@ -133,6 +133,8 @@ def save_results_image(
     contact2dlist=None,
     user_study=True,
     cos=None,
+    use_perspective=False,
+    perspective_camera_distance=None,
 ):
     if isinstance(contactlist, list) and len(contactlist) > 0:
         contactlist = np.concatenate(contactlist)
@@ -160,8 +162,6 @@ def save_results_image(
             pose_estimation.SKELETON,
             r=int(HW * 0.01),
             color=(255, 0, 0, 255),
-            # contact2dlist=contact2dlist,
-            # contact2dlist_color="orange",
         )
 
     if cos is not None:
@@ -173,8 +173,6 @@ def save_results_image(
                 pose_estimation.SKELETON,
                 r=int(HW * 0.01),
                 color=(255, 0, 0, 255),
-                # contact2dlist=contact2dlist,
-                # contact2dlist_color="orange",
                 cos=cos,
             )
 
@@ -183,7 +181,6 @@ def save_results_image(
         draw_keypoints(
             input_img_kp_2,
             keypoints_2,
-            # spin.SMPLX.SKELETON if "eft" in str(filename) else pose_estimation.SKELETON,
             pose_estimation.SKELETON,
             r=int(HW * 0.01),
             color=(0, 0, 255, 255),
@@ -191,10 +188,7 @@ def save_results_image(
             contact2dlist_color="purple",
         )
 
-    # heatmap = ImageOps.invert(heatmap)
     if heatmap is not None:
-        # input_img_kp_2 = pil_img.blend(input_img_kp_2, heatmap, 0.5)
-
         hm = np.copy(input_img)
         gray_img = exposure.rescale_intensity(heatmap, out_range=(0, 255))
         gray_img = gray_img.astype(np.uint8)
@@ -220,12 +214,10 @@ def save_results_image(
         input_img.astype("float32") / 255,
         None,
         rotaround=None,
+        use_perspective=use_perspective,
+        perspective_camera_distance=perspective_camera_distance,
     )
 
-    # overlay_fit_img = pil_img.fromarray(overlay_fit_img)
-    # draw_keypoints(overlay_fit_img, keypoints_2, r=int(HW * 0.01), color=(0, 0, 255, 255))
-
-    # camera_transl[-1] *= 1
     view1_fit = renderer.overlay_mesh(
         vertices,
         faces,
@@ -239,6 +231,8 @@ def save_results_image(
         None,
         rotaround=-45,
         contactlist=contactlist,
+        use_perspective=use_perspective,
+        perspective_camera_distance=perspective_camera_distance,
     )
     view2_fit = renderer.overlay_mesh(
         vertices,
@@ -253,6 +247,8 @@ def save_results_image(
         None,
         rotaround=None,
         contactlist=contactlist,
+        use_perspective=use_perspective,
+        perspective_camera_distance=perspective_camera_distance,
     )
     view3_fit = renderer.overlay_mesh(
         vertices,
@@ -268,6 +264,8 @@ def save_results_image(
         rotaround=90,
         contactlist=contactlist,
         scale=1,
+        use_perspective=use_perspective,
+        perspective_camera_distance=perspective_camera_distance,
     )
 
     IMG = np.vstack(
@@ -279,7 +277,6 @@ def save_results_image(
                     else 255 * np.ones_like(np.asarray(input_img_kp)),
                     np.asarray(input_img_kp_2),
                     overlay_fit_img,
-                    # np.asanyarray(overlay_fit_img),
                 ),
             ),
             np.hstack(
@@ -317,6 +314,8 @@ def save_results_image(
             rotaround=None,
             contactlist=contactlist,
             scale=2,
+            use_perspective=use_perspective,
+            perspective_camera_distance=perspective_camera_distance,
         )
         view2_fit = pil_img.fromarray(view2_fit)
         w *= 2
@@ -336,6 +335,8 @@ def save_results_image(
             rotaround=90,
             contactlist=contactlist,
             scale=2,
+            use_perspective=use_perspective,
+            perspective_camera_distance=perspective_camera_distance,
         )
         view3_fit = pil_img.fromarray(view3_fit)
         view3_fit.thumbnail((w, w))
@@ -359,7 +360,6 @@ def save_3d_model_on_img(
         faces=faces,
     )
 
-    # Calculate camera parameters for rendering
     camera_translation = np.stack(
         [
             camera[1],
@@ -367,18 +367,15 @@ def save_3d_model_on_img(
             2 * spin.constants.FOCAL_LENGTH / (img_res * camera[0] + 1e-9),
         ],
     )
-    # Render parametric shape
     img_shape = r(vertices, camera_translation, img)
     img_shape = (255 * img_shape).astype("uint8")
     img_shape = cv2.cvtColor(img_shape, cv2.COLOR_RGB2BGR)
     cv2.imwrite(str(save_path / f"shape_{filename}.png"), img_shape)
 
-    # Render side views
     aroundy = cv2.Rodrigues(np.array([0, np.radians(90.0), 0]))[0]
     center = vertices.mean(axis=0)
     rot_vertices = np.dot((vertices - center), aroundy) + center
 
-    # Render non-parametric shape
     img_shape = r(rot_vertices, camera_translation, np.ones_like(img))
     img_shape = (255 * img_shape).astype("uint8")
     img_shape = cv2.cvtColor(img_shape, cv2.COLOR_RGB2BGR)
