@@ -118,7 +118,7 @@ def overlay_mesh(
 
     # rotate mesh and stack output images
     if rotaround is None:
-        out_mesh.vertices = np.matmul(verts, camera_rotation.T) + camera_transl
+        cam_verts = np.matmul(verts, camera_rotation.T)
     else:
         base_mesh = trimesh.Trimesh(verts, faces, process=False)
         # rot_center = (base_mesh.vertices[5615] + base_mesh.vertices[5614] ) / 2
@@ -126,10 +126,18 @@ def overlay_mesh(
             np.radians(rotaround), [0, 1, 0], base_mesh.vertices[4297]
         )
         base_mesh.apply_transform(rot)
-        out_mesh.vertices = (
-            np.matmul(base_mesh.vertices, camera_rotation.T) + camera_transl
-        )
+        cam_verts = np.matmul(base_mesh.vertices, camera_rotation.T)
 
+    # project_and_normalize_to_spin と同じ透視投影変換をカメラ回転後・平行移動前の頂点に適用
+    if use_perspective and perspective_camera_distance is not None:
+        depth = cam_verts[:, 2]
+        d = abs(perspective_camera_distance) + 0.1
+        z = d + depth
+        perspective_scale = d / z
+        cam_verts = cam_verts.copy()
+        cam_verts[:, :2] *= perspective_scale[:, np.newaxis]
+
+    out_mesh.vertices = cam_verts + camera_transl
     out_mesh.vertices += np.array([0, 0, 50])
     # add mesh to scene
     mesh = pyrender.Mesh.from_trimesh(
@@ -149,33 +157,16 @@ def overlay_mesh(
         )
     scene.add(mesh, "mesh")
 
-   # create and add camera
+    # create and add camera
     camera_pose = np.eye(4)
     camera_pose[1, :] = -camera_pose[1, :]
     camera_pose[2, :] = -camera_pose[2, :]
-    
-    if use_perspective and perspective_camera_distance is not None:
-        # 焦点距離と距離のバランス
-        persp_focal = 500  # 中間値
-        pyrencamera = pyrender.camera.IntrinsicsCamera(
-            fx=persp_focal,
-            fy=persp_focal,
-            cx=W / 2,
-            cy=H / 2,
-            znear=0.01,
-            zfar=1000,
-        )
-        mesh_z = 50
-        # カメラをメッシュにもっと近づける
-        camera_z = mesh_z - (perspective_camera_distance + 0.1) * 2
-        camera_pose[2, 3] = camera_z
-    else:
-        pyrencamera = pyrender.camera.OrthographicCamera(
-            camera_transl[2],
-            camera_transl[2],
-            znear=1e-6,
-            zfar=1000000,
-        )
+    pyrencamera = pyrender.camera.OrthographicCamera(
+        camera_transl[2],
+        camera_transl[2],
+        znear=1e-6,
+        zfar=1000000,
+    )
     scene.add(pyrencamera, pose=camera_pose)
 
     # create and add light
